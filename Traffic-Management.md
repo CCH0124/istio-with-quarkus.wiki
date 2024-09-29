@@ -17,7 +17,7 @@ VirtualService 透過定義一組流量路由規則來工作，這些規則在�
 [Istio | VirtualService](https://istio.io/latest/docs/reference/config/networking/virtual-service/#VirtualService)
 ### DestinationRule
 
-### Load Balance
+#### Load Balance
 
 1. Session Affinity Stickiness
 2. Consistent Hashing
