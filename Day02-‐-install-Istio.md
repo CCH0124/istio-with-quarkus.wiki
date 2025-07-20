@@ -28,3 +28,4 @@ $ kubectl -n istio-system get pods
 NAME                      READY   STATUS    RESTARTS   AGE
 istiod-674559ccfd-mcqth   1/1     Running   0          108m
 ```
+
