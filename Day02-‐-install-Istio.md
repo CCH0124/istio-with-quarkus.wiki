@@ -11,6 +11,7 @@ helm repo update
 ```bash
 helm install istio-base istio/base --version 1.23.2 -n istio-system --create-namespace --wait # CRD
 helm install istiod istio/istiod --version 1.23.2 -n istio-system --create-namespace --wait # Istio Daemon
+helm install istio-ingressgateway istio/gateway -n istio-system --wait
 ```
 
 1. `istio/base` 其中包含叢集範圍的自訂資源定義（CRD）
