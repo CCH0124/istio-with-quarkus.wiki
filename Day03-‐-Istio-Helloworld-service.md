@@ -4,7 +4,7 @@
 目標
 1. 理解 Istio Gateway
 2. 理解 Istio VirtualService
-3. 透過設定實現 Istio Gateway 控管流量
+3. 透過Gateway 與 VirtualService 設定實現控管流量
 
 ## Start the helloworld service
 因要整合 Istio 因此要將 Sidecar 啟用。官方上[提供手動和自動注入](https://istio.io/latest/zh/docs/setup/additional-setup/sidecar-injection/)方式。範例將透過 POD 資源使用自動注入，如下表格方式:
