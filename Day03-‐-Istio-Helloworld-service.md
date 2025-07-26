@@ -1,6 +1,11 @@
 ## Helloworld service
 此範例定義了 helloworld 服務，呼叫 API 時會傳回其版本和和 POD 資訊，可將其用作測試服務。
 
+目標
+1. 理解 Istio Gateway
+2. 理解 Istio VirtualService
+3. 透過設定實現 Istio Gateway 控管流量
+
 ## Start the helloworld service
 因要整合 Istio 因此要將 Sidecar 啟用。官方上[提供手動和自動注入](https://istio.io/latest/zh/docs/setup/additional-setup/sidecar-injection/)方式。範例將透過 POD 資源使用自動注入，如下表格方式:
 
