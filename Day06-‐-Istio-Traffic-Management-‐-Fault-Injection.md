@@ -182,3 +182,62 @@ connectionPool 允許您設定對上游主機的連接池限制。這些設定�
 ### 結論
 
 `trafficPolicy` 是一個涵蓋廣泛流量管理策略的配置容器，而 Circuit Breaker（熔斷器）是其中一個重要的彈性功能，它透過 `connectionPool` 和 `outlierDetection` 這兩個子設定在 `DestinationRule` 的 `trafficPolicy` 欄位下進行配置。透過這種方式，Istio 讓您能夠在服務網格層面，而不是在應用程式代碼中，實現精細的流量控制和故障恢復機制。
+
+
+##  Testing
+
+
+
+```bash
+$ istioctl proxy-config routes istio-ingressgateway-557c5d6745-psqv8 -n istio-system
+NAME          VHOST NAME               DOMAINS               MATCH                  VIRTUAL SERVICE
+http.8080     istio-lab.cch.com:80     istio-lab.cch.com     /callme*               callme-service-route.default
+http.8080     istio-lab.cch.com:80     istio-lab.cch.com     /caller*               callme-service-route.default
+http.8080     istio-lab.cch.com:80     istio-lab.cch.com     /caller*               caller-service-route.default
+              backend                  *                     /healthz/ready*        
+              backend                  *                     /stats/prometheus*  
+```
+
+```bash
+$ istioctl proxy-config listeners order-85b958b6b6-vbxwj  -n default
+ADDRESSES     PORT  MATCH                                                                                           DESTINATION
+10.43.0.10    53    ALL                                                                                             Cluster: outbound|53||kube-dns.kube-system.svc.cluster.local
+0.0.0.0       80    Trans: raw_buffer; App: http/1.1,h2c                                                            Route: 80
+0.0.0.0       80    ALL                                                                                             PassthroughCluster
+10.43.0.1     443   ALL                                                                                             Cluster: outbound|443||kubernetes.default.svc.cluster.local
+10.43.232.140 443   ALL                                                                                             Cluster: outbound|443||istio-ingressgateway.istio-system.svc.cluster.local
+10.43.3.28    443   ALL                                                                                             Cluster: outbound|443||istiod.istio-system.svc.cluster.local
+10.43.0.10    9153  Trans: raw_buffer; App: http/1.1,h2c                                                            Route: kube-dns.kube-system.svc.cluster.local:9153
+10.43.0.10    9153  ALL                                                                                             Cluster: outbound|9153||kube-dns.kube-system.svc.cluster.local
+0.0.0.0       15001 ALL                                                                                             PassthroughCluster
+0.0.0.0       15001 Addr: *:15001                                                                                   Non-HTTP/Non-TCP
+0.0.0.0       15006 Addr: *:15006                                                                                   Non-HTTP/Non-TCP
+0.0.0.0       15006 Trans: tls; App: istio-http/1.0,istio-http/1.1,istio-h2                                         InboundPassthroughCluster
+0.0.0.0       15006 Trans: raw_buffer; App: http/1.1,h2c                                                            InboundPassthroughCluster
+0.0.0.0       15006 Trans: tls; App: TCP TLS                                                                        InboundPassthroughCluster
+0.0.0.0       15006 Trans: raw_buffer                                                                               InboundPassthroughCluster
+0.0.0.0       15006 Trans: tls                                                                                      InboundPassthroughCluster
+0.0.0.0       15006 Trans: tls; App: istio,istio-peer-exchange,istio-http/1.0,istio-http/1.1,istio-h2; Addr: *:8080 Cluster: inbound|8080||
+0.0.0.0       15006 Trans: raw_buffer; Addr: *:8080                                                                 Cluster: inbound|8080||
+0.0.0.0       15010 Trans: raw_buffer; App: http/1.1,h2c                                                            Route: 15010
+0.0.0.0       15010 ALL                                                                                             PassthroughCluster
+10.43.3.28    15012 ALL                                                                                             Cluster: outbound|15012||istiod.istio-system.svc.cluster.local
+0.0.0.0       15014 Trans: raw_buffer; App: http/1.1,h2c                                                            Route: 15014
+0.0.0.0       15014 ALL                                                                                             PassthroughCluster
+0.0.0.0       15021 ALL                                                                                             Inline Route: /healthz/ready*
+10.43.232.140 15021 Trans: raw_buffer; App: http/1.1,h2c                                                            Route: istio-ingressgateway.istio-system.svc.cluster.local:15021
+10.43.232.140 15021 ALL                                                                                             Cluster: outbound|15021||istio-ingressgateway.istio-system.svc.cluster.local
+0.0.0.0       15090 ALL                                                                                             Inline Route: /stats/prometheus*
+```
+
+
+```bash
+$  kubectl scale --replicas=2 deployment/product-v2
+deployment.apps/product-v2 scaled
+$ kubectl get pods
+NAME                          READY   STATUS    RESTARTS   AGE
+order-85b958b6b6-vbxwj        2/2     Running   0          69m
+product-7dc964fd7c-vx4mv      2/2     Running   0          2d18h
+product-v2-559478459c-gdqff   2/2     Running   0          3d21h
+product-v2-559478459c-tb8c9   2/2     Running   0          28s
+```
