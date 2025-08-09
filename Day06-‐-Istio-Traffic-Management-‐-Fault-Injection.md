@@ -156,13 +156,13 @@ Circuit Breaker 的配置是 `DestinationRule` 中 `trafficPolicy` 的一部分�
 1. connectionPool  設定
 connectionPool 允許您設定對上游主機的連接池限制。這些設定適用於上游服務中的每個獨立主機。它包括針對 TCP 和 HTTP 連接的限制。
 • TCP 層級限制：
-    ◦ maxConnections: 針對 TCP 連接的最大數量。例如，您可以設定一個 Redis 服務的最大連接數為 100。當達到此限制時，新的連接將會被阻止。
-    ◦ connectTimeout: TCP 連接逾時時間。
+    - maxConnections: 針對 TCP 連接的最大數量。例如，您可以設定一個 Redis 服務的最大連接數為 100。當達到此限制時，新的連接將會被阻止。
+    - connectTimeout: TCP 連接逾時時間。
 • HTTP 層級限制：
-    ◦ http1MaxPendingRequests: HTTP/1.1 連接池中排隊等待的請求最大數量。
-    ◦ http2MaxRequests: 到達目的地的最大活動請求數。
-    ◦ maxRequestsPerConnection: 每個連接到後端的最大請求數。
-    ◦ maxRetries: 同一時間內可以對集群中的所有主機進行的最大重試次數。
+    - http1MaxPendingRequests: HTTP/1.1 連接池中排隊等待的請求最大數量。
+    - http2MaxRequests: 到達目的地的最大活動請求數。
+    - maxRequestsPerConnection: 每個連接到後端的最大請求數。
+    - maxRetries: 同一時間內可以對集群中的所有主機進行的最大重試次數。
 
 當這些 connectionPool 中定義的限制被達到時，Envoy 代理就會觸發熔斷，阻止對該主機的進一步呼叫，直到該主機恢復正常。
 
@@ -178,6 +178,44 @@ connectionPool 允許您設定對上游主機的連接池限制。這些設定�
 • baseEjectionTime: 最短驅逐持續時間。主機被驅逐的時間等於此持續時間與該主機被驅逐次數的乘積。
 • maxEjectionPercent: 負載平衡池中可被驅逐的最大主機百分比。
 
+DestinationRule 的範例配置如下:
+
+```yaml
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: callme-service-destination
+spec:
+  host: "product.default.svc.cluster.local"
+  subsets:
+    - name: v1
+      labels:
+        version: v0.0.1
+    - name: v2
+      labels:
+        version: v0.0.2
+  trafficPolicy:
+    tls:
+      mode: DISABLE
+    connectionPool:
+      http:
+        #  這個參數限制了在等待可用的連接池連線時，可以排隊的最大 HTTP/1.1 (以及 HTTP/2) 請求數量
+        http1MaxPendingRequests: 1
+        #  設定為 1 表示每個 HTTP 連線在處理一個請求後就會被關閉並重新建立，這會增加連線建立的開銷，但可以確保連線在每次請求後都重新開始，有助於均衡負載和避免某些長連接可能導致的問題。
+        maxRequestsPerConnection: 1
+        # 將其設定為 0 表示停用所有自動重試。如果初始呼叫失敗，Istio 將不會嘗試重新連線到服務。這意味著應用程式必須自行處理任何瞬時的服務或網路故障。 Istio 的預設重試行為是重試兩次，而這裡的設定覆寫了這個預設。
+        maxRetries: 0
+    outlierDetection:
+      # 如果 product.default.svc.cluster.local 的任一實例連續返回 3 個 5xx 錯誤碼 (例如 502, 503, 504)，該實例將被視為不健康並從負載平衡池中剔除。
+      consecutive5xxErrors: 3
+      # 每 30 秒，Istio 將檢查上游服務中的主機，以評估其健康狀況並決定是否需要剔除或重新啟用它們。
+      interval: 30s
+      # 如果某個實例被剔除，它將至少被剔除 1 分鐘。如果同一個實例再次被剔除，其剔除時間將會增加 (例如，第二次剔除為 2 分鐘，第三次為 3 分鐘，以此類推)。
+      baseEjectionTime: 1m
+      # 設定為 100 表示在極端情況下，所有 product.default.svc.cluster.local 的實例都可能被剔除。這會讓服務完全不可用，直到有健康實例恢復。通常，較低的百分比（如預設的 10%）會更保守，以確保服務在部分故障時仍能保持一定程度的可用性。
+      maxEjectionPercent: 100
+```
+
 
 ### 結論
 
@@ -186,7 +224,7 @@ connectionPool 允許您設定對上游主機的連接池限制。這些設定�
 
 ##  Testing
 
-
+1. 檢查 ingressgateway 配置
 
 ```bash
 $ istioctl proxy-config routes istio-ingressgateway-557c5d6745-psqv8 -n istio-system
@@ -197,6 +235,8 @@ http.8080     istio-lab.cch.com:80     istio-lab.cch.com     /caller*           
               backend                  *                     /healthz/ready*        
               backend                  *                     /stats/prometheus*  
 ```
+
+2. 檢查 proxy 配置
 
 ```bash
 $ istioctl proxy-config listeners order-85b958b6b6-vbxwj  -n default
@@ -230,6 +270,7 @@ ADDRESSES     PORT  MATCH                                                       
 0.0.0.0       15090 ALL                                                                                             Inline Route: /stats/prometheus*
 ```
 
+3. 擴展實例以實現 Pools
 
 ```bash
 $  kubectl scale --replicas=2 deployment/product-v2
@@ -240,4 +281,65 @@ order-85b958b6b6-vbxwj        2/2     Running   0          69m
 product-7dc964fd7c-vx4mv      2/2     Running   0          2d18h
 product-v2-559478459c-gdqff   2/2     Running   0          3d21h
 product-v2-559478459c-tb8c9   2/2     Running   0          28s
+```
+
+4. 使用 fortio 驗證
+```bash
+$ docker run --add-host=istio-lab.cch.com:192.168.153.132  -p 8080:8080 -p 8079:8079 fortio/fortio server
+```
+
+5. 使用 2 個併發連接(-c 2) 和發送 20 個請求
+
+```bash
+$ docker exec busy_jackson fortio load -c 2 -qps 0 -n 20 -loglevel Warning http://istio-lab.cch.com:9080/caller/ping-callme-random-error
+{"ts":1754745105.899435,"level":"info","r":1,"file":"logger.go","line":298,"msg":"Log level is now 3 Warning (was 2 Info)"}
+Fortio 1.71.0 running at 0 queries per second, 32->32 procs, for 20 calls: http://istio-lab.cch.com:9080/caller/ping-callme-random-error
+Starting at max qps with 2 thread(s) [gomax 32] for exactly 20 calls (10 per thread + 0)
+{"ts":1754745105.909849,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.918085,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.921470,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.923659,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.925914,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.927506,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.929585,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.931023,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.933499,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.934970,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.938638,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.940688,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.942354,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.944579,"level":"warn","r":5,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":1,"run":0}
+{"ts":1754745105.945426,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+{"ts":1754745105.948942,"level":"warn","r":98,"file":"http_client.go","line":1155,"msg":"Non ok http code","code":500,"status":"HTTP/1.1 500","thread":0,"run":0}
+Ended after 48.633521ms : 20 calls. qps=411.24
+...
+
+IP addresses distribution:
+192.168.153.132:9080: 17
+Code 200 : 4 (20.0 %)
+Code 500 : 16 (80.0 %)
+Response Header Sizes : count 20 avg 35.6 +/- 71.2 min 0 max 178 sum 712
+Response Body/Total Sizes : count 20 avg 293.25 +/- 46.5 min 270 max 387 sum 5865
+All done 20 calls (plus 0 warmup) 4.790 ms avg, 411.2 qps
+```
+
+6. 查看 Log
+
+```bash
+$ kubectl logs -f product-v2-559478459c-2956h -c istio-proxy
+[2025-08-09T13:06:39.126Z] "GET /callme/ping-with-random-error HTTP/1.1" 503 URX,UF upstream_reset_before_response_started{remote_connection_failure|delayed_connect_error:_Connection_refused} - "delayed_connect_error:_Connection_refused" 0 190 25 - "10.42.3.0" "Quarkus REST Client" "9c246e7b-4616-4429-a016-9c0aa5755e1f" "istio-lab.cch.com:9080" "10.42.0.7:9000" inbound|9000|| - 10.42.0.7:9000 10.42.3.0:0 - default
+[2025-08-09T13:06:39.271Z] "GET /callme/ping-with-random-error HTTP/1.1" 503 URX,UF upstream_reset_before_response_started{remote_connection_failure|delayed_connect_error:_Connection_refused} - "delayed_connect_error:_Connection_refused" 0 190 56 - "10.42.2.0" "Quarkus REST Client" "8586738a-779e-4251-8435-1644985294af" "istio-lab.cch.com:9080" "10.42.0.7:9000" inbound|9000|| - 10.42.0.7:9000 10.42.2.0:0 - default
+[2025-08-09T13:06:43.908Z] "GET /callme/ping-with-random-error HTTP/1.1" 503 UO upstream_reset_before_response_started{overflow} - "-" 0 104 24 - "10.42.3.0" "Quarkus REST Client" "cb4012b9-77c5-47b5-b14c-bea14231d1ff" "istio-lab.cch.com:9080" "-" inbound|9000|| - 10.42.0.7:9000 10.42.3.0:0 - default
+[2025-08-09T13:06:43.918Z] "GET /callme/ping-with-random-error HTTP/1.1" 503 URX,UF upstream_reset_before_response_started{remote_connection_failure|delayed_connect_error:_Connection_refused} - "delayed_connect_error:_Connection_refused" 0 190 56 - "10.42.2.0" "Quarkus REST Client" "3c91aaba-7cac-4587-bcd8-1aecb356cb5b" "istio-lab.cch.com:9080" "10.42.0.7:9000" inbound|9000|| - 10.42.0.7:9000 10.42.2.0:0 - default
+[2025-08-09T13:06:44.006Z] "GET /callme/ping-with-random-error HTTP/1.1" 503 URX,UF upstream_reset_before_response_started{remote_connection_failure|delayed_connect_error:_Connection_refused} - "delayed_connect_error:_Connection_refused" 0 190 8 - "10.42.3.0" "Quarkus REST Client" "65e46dd1-ac0c-4962-ada2-fa91605ba8d6" "istio-lab.cch.com:9080" "10.42.0.7:9000" inbound|9000|| - 10.42.0.7:9000 10.42.3.0:0 - default
+[2025-08-09T13:09:16.423Z] "GET /callme/ping-with-random-error HTTP/1.1" 200 - via_upstream - "-" 0 209 1 1 "10.42.0.1" "Quarkus REST Client" "a885de0b-c396-45d7-a332-7032eb5dab3a" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:41219 10.42.0.7:8080 10.42.0.1:0 - default
+[2025-08-09T13:09:16.429Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 1 0 "10.42.0.1" "Quarkus REST Client" "3c9311d4-5462-41b5-a0ff-58bac03d71c8" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:38693 10.42.0.7:8080 10.42.0.1:0 - default
+[2025-08-09T13:09:16.443Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 0 0 "10.42.0.1" "Quarkus REST Client" "4925cda2-5d56-400c-aba4-c7db6f930b99" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:59421 10.42.0.7:8080 10.42.0.1:0 - default
+[2025-08-09T13:11:45.700Z] "GET /callme/ping-with-random-error HTTP/1.1" 200 - via_upstream - "-" 0 209 1 0 "10.42.3.0" "Quarkus REST Client" "a24467ea-5b5e-49fb-97f4-ed61344e3bb7" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:54469 10.42.0.7:8080 10.42.3.0:0 - default
+[2025-08-09T13:11:45.705Z] "GET /callme/ping-with-random-error HTTP/1.1" 200 - via_upstream - "-" 0 209 0 0 "10.42.3.0" "Quarkus REST Client" "71ae877c-a51c-4691-9708-4c9df4f198d6" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:49305 10.42.0.7:8080 10.42.3.0:0 - default
+[2025-08-09T13:11:45.731Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 0 0 "10.42.2.0" "Quarkus REST Client" "d9cb009f-0440-40ff-9de2-a2374c1ab974" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:53233 10.42.0.7:8080 10.42.2.0:0 - default
+[2025-08-09T13:11:45.741Z] "GET /callme/ping-with-random-error HTTP/1.1" 200 - via_upstream - "-" 0 209 0 0 "10.42.3.0" "Quarkus REST Client" "a4a1faae-196a-4dd8-93c0-f24878ce1a0b" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:37837 10.42.0.7:8080 10.42.3.0:0 - default
+[2025-08-09T13:24:15.865Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 1 0 "10.42.0.1" "Quarkus REST Client" "d0ff81b4-aec2-44bf-996f-c7505a4a95c7" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:40107 10.42.0.7:8080 10.42.0.1:0 - default
+[2025-08-09T13:24:15.870Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 0 0 "10.42.0.1" "Quarkus REST Client" "de0b8d40-2aaa-4aef-8c20-d46961dc7b61" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:57623 10.42.0.7:8080 10.42.0.1:0 - default
+[2025-08-09T13:24:15.886Z] "GET /callme/ping-with-random-error HTTP/1.1" 500 - via_upstream - "-" 0 32 0 0 "10.42.0.1" "Quarkus REST Client" "488d1f6a-524e-46d4-b865-5982465c9670" "istio-lab.cch.com:9080" "10.42.0.7:8080" inbound|8080|| 127.0.0.6:33705 10.42.0.7:8080 10.42.0.1:0 - default
 ```
